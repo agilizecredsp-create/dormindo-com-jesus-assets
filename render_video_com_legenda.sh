@@ -146,7 +146,7 @@ fi
 # Reaproveitado tanto pro bloco de introducao (uma volta so) quanto pro modo
 # 100% afirmacao (repete em loop ate cobrir a duracao alvo inteira).
 cat > montar_afirmacoes.py << 'PYEOF'
-import json, os, sys
+import json, os, sys, textwrap
 
 with open("afirmacoes.json", encoding="utf-8") as f:
     afirmacoes = json.load(f)
@@ -168,12 +168,16 @@ while loop_offset < duracao_max:
         t = t + dur
         if inicio >= duracao_max:
             break
-        texto_escapado = texto.replace("'", "’").replace(":", "\\:").replace(",", "\\,")
-        linhas_filtro.append(
-            f"drawtext=fontfile={font_path}:text='{texto_escapado}':fontsize=64:fontcolor=white:"
-            f"borderw=10:bordercolor=black@0.8:shadowx=3:shadowy=3:shadowcolor=black@0.6:"
-            f"x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t\\,{inicio:.2f}\\,{fim:.2f})'"
-        )
+        # 22/12/2026: frase longa saia cortada nas laterais; agora quebra em linhas.
+        linhas_texto = textwrap.wrap(texto, 44) or [texto]
+        for n, linha in enumerate(linhas_texto):
+            y_linha = 1000 - 84 * (len(linhas_texto) - n)
+            texto_escapado = linha.replace("'", "’").replace(":", "\\:").replace(",", "\\,")
+            linhas_filtro.append(
+                f"drawtext=fontfile={font_path}:text='{texto_escapado}':fontsize=64:fontcolor=white:"
+                f"borderw=10:bordercolor=black@0.8:shadowx=3:shadowy=3:shadowcolor=black@0.6:"
+                f"x=(w-text_w)/2:y={y_linha}+(84-lh)/2:enable='between(t\\,{inicio:.2f}\\,{fim:.2f})'"
+            )
     loop_offset += duracao_narracao
 
 with open("afirmacoes_filtro.txt", "w", encoding="utf-8") as f:
