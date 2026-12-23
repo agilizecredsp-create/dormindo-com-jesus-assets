@@ -688,6 +688,45 @@ if __name__ == "__main__":
     main()
 PYEOF
 python3 make_thumbnail.py thumb_template.png "$DURACAO_TEXTO" "$FONT" thumbnail.jpg
+# 23/12/2026: capa unica por video (estrategia de 14 dias). O n8n manda
+# client_payload.capa = {imagem, linha1, linha2}; sem isso (ou se falhar) fica a capa fixa acima.
+cat > make_capa.py << 'PYEOF'
+import json, os, sys, urllib.request
+from PIL import Image, ImageDraw, ImageFont
+duracao, font_path, out = sys.argv[1:4]
+with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+    capa = (json.load(f).get("client_payload") or {}).get("capa")
+if not capa:
+    print("Sem capa no pedido -- mantendo a capa fixa"); sys.exit(0)
+urllib.request.urlretrieve(capa["imagem"], "capa_base.png")
+img = Image.open("capa_base.png").convert("RGB")
+w, h = img.size
+nw = min(w, int(h * 16 / 9)); nh = min(h, int(w * 9 / 16))
+x, y = (w - nw) // 2, (h - nh) // 2
+base = img.crop((x, y, x + nw, y + nh)).resize((1280, 720), Image.LANCZOS).convert("RGBA")
+def fonte(t):
+    f = ImageFont.truetype(font_path, t)
+    try: f.set_variation_by_axes([800])
+    except Exception: pass
+    return f
+def ajusta(texto, t):
+    while t > 50 and fonte(t).getlength(texto) > 1190: t -= 2
+    return fonte(t)
+faixa = Image.new("RGBA", base.size, (0, 0, 0, 0)); d = ImageDraw.Draw(faixa)
+for i in range(270):
+    d.line([(0, 450 + i), (1280, 450 + i)], fill=(38, 18, 84, int(215 * min(1, i / 90))))
+base.alpha_composite(faixa); d = ImageDraw.Draw(base)
+d.text((48, 548), capa["linha1"], font=ajusta(capa["linha1"], 104), fill="white", stroke_width=8, stroke_fill=(50, 20, 105), anchor="lm")
+d.text((48, 648), capa["linha2"], font=ajusta(capa["linha2"], 92), fill=(255, 214, 74), stroke_width=8, stroke_fill=(50, 20, 105), anchor="lm")
+def selo(texto, dir_, cor):
+    f = fonte(42); tw = f.getlength(texto); x1 = 1280 - 30 - tw - 48 if dir_ else 30
+    d.rounded_rectangle([x1, 26, x1 + tw + 48, 92], radius=33, fill=cor)
+    d.text((x1 + 24, 59), texto, font=f, fill="white", anchor="lm")
+selo("Dormindo com Jesus", False, (226, 84, 150)); selo(duracao, True, (50, 20, 105))
+base.convert("RGB").save(out, quality=92)
+print("Capa unica gerada:", capa["linha1"], "/", capa["linha2"])
+PYEOF
+python3 make_capa.py "$DURACAO_TEXTO" "$FONT" thumbnail.jpg || echo "AVISO: capa unica falhou -- mantida a capa fixa"
 echo "== Thumbnail gerada =="
 ls -la thumbnail.jpg
 
@@ -709,15 +748,15 @@ if [ "$MODO_AFIRMACAO" = "true" ]; then
   echo "file '$(pwd)/video_final.mp4'" > concat_cta_list.txt
   echo "file '$(pwd)/vinheta.mp4'" >> concat_cta_list.txt
 elif [ -f afirmacoes.mp4 ]; then
-  echo "== Anexando afirmacoes + vinheta no inicio e vinheta no final do vídeo principal =="
+  # 23/12/2026: a vinheta do inicio tinha 5s sem som entre a narracao e a musica;
+  # agora a musica entra direto e o convite fica so no final.
+  echo "== Anexando afirmacoes no inicio e vinheta no final do vídeo principal =="
   echo "file '$(pwd)/afirmacoes.mp4'" > concat_cta_list.txt
-  echo "file '$(pwd)/vinheta.mp4'" >> concat_cta_list.txt
   echo "file '$(pwd)/video_final.mp4'" >> concat_cta_list.txt
   echo "file '$(pwd)/vinheta.mp4'" >> concat_cta_list.txt
 else
-  echo "== Sem bloco de afirmacoes -- anexando só a vinheta no inicio e no final (video normal antigo) =="
-  echo "file '$(pwd)/vinheta.mp4'" > concat_cta_list.txt
-  echo "file '$(pwd)/video_final.mp4'" >> concat_cta_list.txt
+  echo "== Sem bloco de afirmacoes -- anexando a vinheta so no final (sem 5s de silencio na abertura) =="
+  echo "file '$(pwd)/video_final.mp4'" > concat_cta_list.txt
   echo "file '$(pwd)/vinheta.mp4'" >> concat_cta_list.txt
 fi
 ffmpeg -y -f concat -safe 0 -i concat_cta_list.txt -c copy video_final_com_cta.mp4 -loglevel error
